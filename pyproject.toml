@@ -6,12 +6,12 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
 authors = [
-    { name = "nff747", email = "nff747@users.noreply.github.com" }
+    { name = "n1khy", email = "n1khy@users.noreply.github.com" }
 ]
 
 [project.urls]
-Homepage = "https://github.com/nff747/swarm-refactor"
-Repository = "https://github.com/nff747/swarm-refactor"
+Homepage = "https://github.com/n1khy/swarm-refactor"
+Repository = "https://github.com/n1khy/swarm-refactor"
 dependencies = [
     "httpx>=0.27.0",
     "pydantic>=2.7.0",

@@ -2,7 +2,7 @@
 
 ## 1. Hacker News (Show HN)
 - **Title**: `Show HN: SwarmRefactor – Actor Model multi-agent framework for iterative code self-healing`
-- **URL**: `https://github.com/nff747/swarm-refactor`
+- **URL**: `https://github.com/n1khy/swarm-refactor`
 - **First Comment**:
 ```markdown
 Hey HN,
@@ -15,7 +15,7 @@ SwarmRefactor implements an Actor-model orchestration framework (inspired by Erl
 - Critic Actor: Executes unit tests in a hardened subprocess sandbox with static AST security filtering and POSIX rlimits (512MB RAM, 5s CPU cap).
 - Traceback Analyzer: Parses stack traces, extracts culprit lines, and provides constitutional feedback for iterative convergence.
 
-Repo: https://github.com/nff747/swarm-refactor
+Repo: https://github.com/n1khy/swarm-refactor
 License: MIT
 ```
 
@@ -32,7 +32,7 @@ I built SwarmRefactor: Actor-model code self-healing.
 - AST security gate + POSIX rlimits
 - Auto test-eval loop (MIT)
 
-https://github.com/nff747/swarm-refactor
+https://github.com/n1khy/swarm-refactor
 
 #ai #python
 ```

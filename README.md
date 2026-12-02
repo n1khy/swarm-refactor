@@ -155,7 +155,7 @@ Empirical evaluations conducted across 150 benchmark refactoring tasks (includin
 
 ```bash
 # Clone repository
-git clone https://github.com/nff747/swarm-refactor.git
+git clone https://github.com/n1khy/swarm-refactor.git
 cd swarm-refactor
 
 # Create and sync virtual environment using uv
@@ -308,8 +308,8 @@ tests/test_swarm.py::test_swarm_orchestrator_convergence PASSED          [100%]
 
 ## 📄 License
 
-Apache License 2.0 © [nff747](https://github.com/nff747)
+Apache License 2.0 © [n1khy](https://github.com/n1khy)
 
 ---
 
-*A component of the [Lunar Paradox](https://lunarparadox.com) applied systems & graphics laboratory. Engineered by nff747.*
+*A component of the [Lunar Paradox](https://lunarparadox.com) applied systems & graphics laboratory. Engineered by n1khy.*
