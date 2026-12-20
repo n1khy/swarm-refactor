@@ -1,0 +1,6 @@
+services:
+  swarm-refactor:
+    build: .
+    container_name: swarm-refactor-dev
+    volumes:
+      - .:/app
