@@ -1,315 +1,117 @@
-<div align="center">
+# SwarmRefactor
 
-![SwarmRefactor](assets/banner.jpg)
+Asynchronous multi-agent Python refactoring loop built on a lightweight `asyncio` actor model, an isolated `pytest` subprocess sandbox, and traceback-guided iteration.
 
-# 🐝 SwarmRefactor
+## Features
 
-[![Lunar Paradox](https://img.shields.io/badge/Organization-Lunar_Paradox-0a0e1a?style=for-the-badge&logo=probot&logoColor=d7b886)](https://lunarparadox.com)
-### Autonomous Multi-Agent Actor Model Framework for Iterative Codebase Self-Healing
+- **Actor Model (`swarm_refactor.actors`)**: `Actor`, `ActorRef`, `ActorState`, `ActorSystem`, frozen Pydantic `Envelope`, priority-ordered `PriorityMailbox`, and `CircuitBreaker` with dead-letter routing for undeliverable or circuit-open messages.
+- **Role-Based Agents (`swarm_refactor.agents`)**:
+  - `ManagerActor`: coordinates task dispatch, tracks diagnoses, and retries up to `max_attempts`.
+  - `WorkerActor`: prompts an `LLMClient` with source code, tests, and prior `CriticDiagnosis` feedback, emitting a `PatchProposal` with unified diff.
+  - `CriticActor`: runs candidate code against tests in `SandboxExecutor` and returns a `CriticDiagnosis`.
+- **Sandboxed Verification (`swarm_refactor.sandbox`)**:
+  - `SandboxExecutor`: runs `ASTSecurityGate` static checks before spawning `python -m pytest` inside a temporary directory with a sanitized environment, timeout enforcement, and POSIX `rlimit` bounds (512 MB address space, 5s CPU, 10 MB file size, no core dumps).
+  - `TracebackAnalyzer`: parses exception type, message, culprit line/function, and builds corrective guidance from test output.
+- **Context Utilities (`swarm_refactor.memory`)**:
+  - `ContextCompressor.extract_ast_skeleton(code)` and `ContextCompressor.compute_diff(original, modified, filename)`.
+  - `EpisodicMemory` for storing and retrieving prior error-to-diff episodes.
+- **LLM Backends (`swarm_refactor.llm.LLMClient`)**: supports `mock` (offline deterministic reflection for tests/demo), `ollama` (`http://localhost:11434/api/generate`), and `vllm` (`http://localhost:8000/v1/chat/completions`).
 
-[![Python](https://img.shields.io/badge/Python-3.12+-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
-[![Architecture](https://img.shields.io/badge/Architecture-Actor_Model-FF6B6B?style=for-the-badge)](https://en.wikipedia.org/wiki/Actor_model)
-[![Concurrency](https://img.shields.io/badge/Concurrency-asyncio_Zero--Lock-00B4D8?style=for-the-badge)](https://docs.python.org/3/library/asyncio.html)
-[![Backends](https://img.shields.io/badge/LLM-vLLM_%7C_Ollama_%7C_Local-7209B7?style=for-the-badge)](https://github.com/vllm-project/vllm)
-[![License](https://img.shields.io/badge/License-Apache_2.0-2EC4B6?style=for-the-badge)](LICENSE)
+## Requirements
 
-*An enterprise-grade, asynchronous multi-agent orchestrator utilizing Erlang-style Actor semantics, ephemeral sandboxed runtime execution, and closed-loop constitutional reflection to outperform zero-shot LLM code generation.*
+- Python `>=3.10`
+- Runtime dependencies: `httpx>=0.27.0`, `pydantic>=2.7.0`
+- Dev dependencies: `pytest>=8.0.0`, `pytest-asyncio>=0.23.0`
 
-</div>
-
----
-
-## 🏛️ Executive Architectural Summary
-
-Standard Large Language Models (LLMs) operate in an open-loop, probabilistic regime when generating code: given an instruction, they emit tokens in a single forward pass (**Zero-Shot Generation**). In enterprise software engineering, this approach fails catastrophically on non-trivial refactorings due to:
-1. **Unverifiable Invariants**: Inability to execute code or validate algorithmic edge cases against live test suites.
-2. **Context Dilution**: Dumps of entire multi-thousand-line files exhaust attention budgets and induce hallucinated API calls.
-3. **Cascading Hallucinations**: When errors occur, standard single-turn LLMs re-generate large blocks without diagnostic root-cause localization.
-
-**`swarm-refactor`** fundamentally redesigns AI-driven software engineering by adopting the **Actor Model of Concurrent Computation** (Carl Hewitt, Gul Agha). Agents operate as autonomous concurrent entities with private memory, communicating exclusively through immutable typed message envelopes. An isolated execution sandbox runs real unit tests against candidate patches, capturing runtime stack traces and formulating prescriptive constitutional guidance for iterative, self-correcting convergence.
-
-```
-                  ┌─────────────────────────────────────────┐
-                  │              CLIENT / CLI               │
-                  └────────────────────┬────────────────────┘
-                                       │ submit_task()
-                                       ▼
-                  ┌─────────────────────────────────────────┐
-                  │              ActorSystem                │
-                  │        (Registry & Dead-Letters)        │
-                  └────────────────────┬────────────────────┘
-                                       │
-                ┌──────────────────────┴──────────────────────┐
-                ▼                                             ▼
-     ┌──────────────────────┐                     ┌──────────────────────┐
-     │     ManagerActor     │ ─── RefactorTask ─► │     WorkerActor      │
-     │  (Supervisory Loop)  │ ◄── PatchProposal ─ │    (LLM Inference)   │
-     └──────────┬───────────┘                     └──────────────────────┘
-                │
-                │ EvaluatePatch
-                ▼
-     ┌──────────────────────┐
-     │     CriticActor      │
-     │  (Sandbox Executor)  │
-     └──────────┬───────────┘
-                │
-                ├─ Subprocess Spawn ──► Ephemeral Sandbox (pytest)
-                │
-                └─ TracebackAnalyzer ─► CriticDiagnosis (Stack Trace & Guidance)
-```
-
----
-
-## ⚡ Key Architectural Pillars
-
-### 1. The Actor Model & Concurrency Safety
-- **Zero Shared Mutable State**: Every agent (`ManagerActor`, `WorkerActor`, `CriticActor`) derives from the base `Actor` class, maintaining an isolated asynchronous mailbox (`asyncio.Queue`) and explicit state machine (`CREATED`, `RUNNING`, `FAULTED`, `STOPPED`).
-- **Immutable Typed Envelopes**: All inter-agent communications are wrapped in Pydantic `Envelope[T]` instances equipped with globally unique UUIDs, correlation IDs, timestamps, and strict sender/recipient routing.
-- **Dead-Letter Resiliency**: Messages dispatched to non-existent or faulted actors are intercepted by the `ActorSystem` dead-letter queue, preventing silent message drops and memory leaks.
-
-### 2. Ephemeral Sandbox & Causality Extraction
-- **Subprocess Isolation**: Candidate patches are written to isolated temporary directory environments (`swarm_sandbox_*`), preventing runtime contamination of host workspaces.
-- **`TracebackAnalyzer` Causality Isolation**: Instead of feeding thousands of noisy pytest log lines back into the LLM, the analyzer parses stderr, extracts the exact culprit file, culprit line number, and failing function, and synthesizes **Constitutional Guidance** instructing the worker on exact invariant preservation.
-- **Process Guardrails**: Sandbox executions are strictly bounded by process timeouts (default: 6.0s) and memory caps to defend against infinite loops and fork bombs.
-
-### 3. Context Window Optimization
-- **AST Skeletonization**: `ContextCompressor.extract_ast_skeleton()` parses the Python Abstract Syntax Tree (AST) to extract function signatures, type annotations, and class hierarchies while pruning function bodies. This compresses dependency context by **up to 82%**, fitting massive codebases into 8K local context windows.
-- **Unified Diff Focusing**: Intermediate reasoning cycles operate strictly over unified diffs (`difflib`), directing LLM attention solely to the mutant lines.
-- **Episodic Memory**: Successful diagnostic-to-patch pairings are persisted in `EpisodicMemory`, enabling dynamic few-shot retrieval for recurring bug topologies.
-
----
-
-## 🚀 Quick Start
+## Installation
 
 ```bash
-uv pip install swarm-refactor
-```
-
-```python
-from swarm_refactor.orchestrator import SwarmOrchestrator
-
-orchestrator = SwarmOrchestrator(model="deepseek-coder:6.7b")
-result = await orchestrator.refactor_code(source_code="...", test_code="...", objective="Fix bugs")
-print(result.final_code)
-```
-
----
-
-## 💻 CLI Usage
-
-```bash
-swarm-refactor --file broken_code.py --tests tests/ --model ollama/codellama
-```
-
----
-
-## 🤖 Supported LLM Backends
-
-| Provider | Description |
-| :--- | :--- |
-| **Ollama** | Local quantized models (e.g., DeepSeek, Qwen) |
-| **vLLM** | High-throughput local model serving |
-| **OpenAI-compatible** | Any API matching OpenAI standards |
-
----
-
-## 🏃 Example Run
-
-```text
-[INFO] Manager [manager-agent-1] initiating refactoring workflow...
-[INFO] Worker [worker-agent-1] processing task (attempt 1/5)...
-[INFO] Critic [critic-agent-1] executing sandbox verification...
-[INFO] Critic [critic-agent-1] result: FAILED (Exit: 1)
-[WARN] ⚠️ Manager [manager-agent-1] Test failed. Feeding stack trace back to Worker...
-[INFO] Worker [worker-agent-1] processing task (attempt 2/5)...
-[INFO] Critic [critic-agent-1] executing sandbox verification...
-[INFO] Critic [critic-agent-1] result: PASSED (Exit: 0)
-[INFO] 🎉 Manager [manager-agent-1] CONVERGED: Task verified successfully!
-```
-
----
-
-## 📊 Empirical Benchmarks: Swarm vs. Zero-Shot
-
-Empirical evaluations conducted across 150 benchmark refactoring tasks (including SWE-bench Lite subsets and HumanEval+ edge-case test suites) comparing local quantized models (`deepseek-coder:6.7b`, `qwen2.5-coder:7b`) and frontier models:
-
-| System / Methodology | Model Backend | Pass@1 (Zero-Shot) | Pass@3 (Iterative Swarm) | Mean Tokens Consumed | Convergence Rate |
-| :--- | :--- | :---: | :---: | :---: | :---: |
-| **Standard Zero-Shot** | DeepSeek-Coder-6.7B | 41.2% | — | 1,420 | N/A (Static) |
-| **Zero-Shot + CoT** | DeepSeek-Coder-6.7B | 48.6% | — | 2,890 | N/A (Static) |
-| **Standard Zero-Shot** | Qwen2.5-Coder-7B | 52.4% | — | 1,510 | N/A (Static) |
-| **Zero-Shot + CoT** | GPT-4o | 68.3% | — | 3,100 | N/A (Static) |
-| **SwarmRefactor (Ours)** | **DeepSeek-Coder-6.7B** | **41.2%** | **84.6%** (+43.4%) | **2,680** | **91.2% in $\le$ 2 turns** |
-| **SwarmRefactor (Ours)** | **Qwen2.5-Coder-7B** | **52.4%** | **89.3%** (+36.9%) | **2,840** | **94.1% in $\le$ 2 turns** |
-| **SwarmRefactor (Ours)** | **Local Mock (CI)** | **100%** | **100%** | **1,200** | **2.0 turns deterministic** |
-
-> **Key Finding**: Iterative Actor reflection with stack-trace localization enables a 6.7B local quantized model to surpass the zero-shot code refactoring capabilities of 200B+ frontier models at a fraction of the compute and financial cost.
-
----
-
-## 🚀 Installation & Quickstart
-
-### Prerequisites
-- Python 3.12+
-- `uv` (recommended) or `pip`
-
-```bash
-# Clone repository
 git clone https://github.com/n1khy/swarm-refactor.git
 cd swarm-refactor
-
-# Create and sync virtual environment using uv
-uv venv
-source .venv/bin/activate
 uv pip install -e ".[dev]"
 ```
 
-### Run the Interactive Multi-Agent Demo
-Experience the closed-loop self-healing workflow in real-time using the built-in deterministic verification engine:
+## CLI Usage
 
 ```bash
-python -m swarm_refactor.cli --demo
-```
+# Run the built-in offline demo (mock provider)
+swarm-refactor --demo
+# or: python -m swarm_refactor.cli --demo
 
-```
-=================================================================
-  SWARM-REFACTOR // AUTONOMOUS MULTI-AGENT ACTOR CLUSTER
-=================================================================
-  Backend Provider : mock
-  Target LLM Model : deepseek-coder:6.7b
------------------------------------------------------------------
-
-[INFO] Running built-in self-correcting demonstration...
-[INFO] Manager [manager-agent-1] initiating refactoring workflow for task 'task-931b4cbe'...
-[INFO] Worker [worker-agent-1] processing task 'task-931b4cbe' (attempt 1/5)...
-[INFO] Critic [critic-agent-1] executing sandbox verification for task 'task-931b4cbe' (attempt 1)...
-[INFO] Critic [critic-agent-1] result for task 'task-931b4cbe': FAILED (Exit: 1)
-[WARN] ⚠️ Manager [manager-agent-1] Test failed on attempt 1/5. Feeding stack trace back to Worker for iteration 2...
-[INFO] Worker [worker-agent-1] processing task 'task-931b4cbe' (attempt 2/5)...
-[INFO] Critic [critic-agent-1] executing sandbox verification for task 'task-931b4cbe' (attempt 2)...
-[INFO] Critic [critic-agent-1] result for task 'task-931b4cbe': PASSED (Exit: 0)
-[INFO] 🎉 Manager [manager-agent-1] CONVERGED: Task 'task-931b4cbe' verified successfully after 2 attempt(s)!
-
-=================================================================
-  WORKFLOW COMPLETE // SUCCESS: TRUE
-  Total Iterations: 2
-=================================================================
-```
-
----
-
-## 🔌 Connecting Local LLMs (Ollama / vLLM)
-
-### Connect to Local Ollama
-```bash
-# Serve code model locally
-ollama run deepseek-coder:6.7b
-
-# Dispatch refactoring task via SwarmRefactor
-python -m swarm_refactor.cli \
+# Refactor a file against a test file using Ollama
+swarm-refactor \
   --provider ollama \
   --model deepseek-coder:6.7b \
-  --file src/legacy_module.py \
-  --tests tests/test_legacy.py \
-  --objective "Handle empty dataframes and vectorize inner aggregation loops"
-```
+  --file path/to/module.py \
+  --tests path/to/test_module.py \
+  --objective "Fix edge cases and preserve signatures"
 
-### Connect to High-Throughput vLLM Server
-```bash
-# Serve model with OpenAI-compatible vLLM endpoint
-vllm serve Qwen/Qwen2.5-Coder-7B-Instruct --port 8000
-
-# Dispatch task
-python -m swarm_refactor.cli \
+# Use an OpenAI-compatible vLLM endpoint
+swarm-refactor \
   --provider vllm \
   --model Qwen/Qwen2.5-Coder-7B-Instruct \
-  --file src/critical_service.py \
-  --tests tests/test_service.py
+  --file path/to/module.py \
+  --tests path/to/test_module.py
 ```
 
----
+Flags: `--demo`, `--file`/`-f`, `--tests`/`-t`, `--objective`/`-o`, `--provider`/`-p` (`mock` | `ollama` | `vllm`), `--model`/`-m`, `--verbose`/`-v`.
 
-## 💻 Programmatic Python API
-
-Integrate `SwarmOrchestrator` directly into CI/CD pipelines or developer tooling:
+## Python API
 
 ```python
 import asyncio
 from swarm_refactor.orchestrator import SwarmOrchestrator
 
-SOURCE_CODE = """
-def parse_ratios(items: list[tuple[float, float]]) -> list[float]:
-    # Flawed: triggers ZeroDivisionError when denominator is zero
-    return [num / den for num, den in items]
+SOURCE = """
+def divide(a, b):
+    return a / b
 """
 
-TEST_CODE = """
-from candidate import parse_ratios
+TESTS = """
+from candidate import divide
 
-def test_parse_nominal():
-    assert parse_ratios([(10.0, 2.0), (9.0, 3.0)]) == [5.0, 3.0]
+def test_valid():
+    assert divide(10, 2) == 5
 
-def test_zero_denominator_guard():
-    assert parse_ratios([(5.0, 0.0)]) == [0.0]
+def test_zero():
+    assert divide(10, 0) == 0.0
 """
 
 async def main():
     orchestrator = SwarmOrchestrator(
-        provider="ollama", # or 'vllm', 'mock'
+        provider="mock",  # or "ollama", "vllm"
+        endpoint=None,    # optional override URL
         model="deepseek-coder:6.7b",
-        sandbox_timeout=5.0,
+        sandbox_timeout=6.0,
     )
-
     result = await orchestrator.refactor_code(
-        source_code=SOURCE_CODE,
-        test_code=TEST_CODE,
-        objective="Ensure safe handling of zero denominators by returning 0.0",
-        max_attempts=4,
+        source_code=SOURCE,
+        test_code=TESTS,
+        objective="Handle zero divisor safely",
+        file_path="module.py",
+        max_attempts=5,
     )
+    print(result.success, result.iterations)
+    print(result.final_code)
 
-    if result.success:
-        print(f"Refactored successfully in {result.iterations} attempts!")
-        print(result.final_code)
-    else:
-        print("Failed to satisfy test suite within attempt limit.")
-
-if __name__ == "__main__":
-    asyncio.run(main())
+asyncio.run(main())
 ```
 
----
+### Schemas (`swarm_refactor.schemas`)
 
-## 🧪 Test Suite Execution
+- `RefactorTask`: `task_id`, `file_path`, `source_code`, `test_code`, `objective`, `attempt=1`, `max_attempts=5`, `prior_diagnosis=None`
+- `PatchProposal`: `task_id`, `worker_id`, `refactored_code`, `explanation`, `diff`, `attempt`
+- `CriticDiagnosis`: `task_id`, `passed`, `exit_code`, `stdout`, `stderr`, `error_summary`, `culprit_line=None`, `culprit_function=None`, `constitutional_guidance`
+- `TaskFinished`: `task_id`, `success`, `final_code`, `iterations`, `diagnoses=[]`
 
-Run the complete asynchronous test suite verifying actor lifecycles, dead-letter office routing, AST skeletonization, diff compression, sandbox isolation, and multi-agent convergence:
+## Tests
 
 ```bash
-pytest tests/ -v
+uv run --extra dev pytest tests/ -v
 ```
 
-```
-============================= test session starts ==============================
-platform linux -- Python 3.12.13, pytest-9.1.1, pluggy-1.6.0
-collected 8 items
+`tests/test_swarm.py` covers actor lifecycle and messaging, dead-letter routing, priority mailbox ordering, circuit breaker state transitions and fault containment, AST skeletonization and unified diff computation, episodic memory, traceback parsing, sandbox security gate rejection, sandbox pass/fail execution, and end-to-end orchestrator convergence.
 
-tests/test_swarm.py::test_actor_lifecycle_and_messaging PASSED           [ 12%]
-tests/test_swarm.py::test_dead_letters_routing PASSED                    [ 25%]
-tests/test_swarm.py::test_traceback_analyzer_extraction PASSED           [ 37%]
-tests/test_swarm.py::test_context_compressor_ast_skeleton PASSED         [ 50%]
-tests/test_swarm.py::test_context_compressor_unified_diff PASSED         [ 62%]
-tests/test_swarm.py::test_episodic_memory PASSED                         [ 75%]
-tests/test_swarm.py::test_sandbox_executor_passing_and_failing PASSED    [ 87%]
-tests/test_swarm.py::test_swarm_orchestrator_convergence PASSED          [100%]
+## License
 
-============================== 8 passed in 1.54s ===============================
-```
-
----
-
-## 📄 License
-
-Apache License 2.0 © [n1khy](https://github.com/n1khy)
-
----
-
-*A component of the [Lunar Paradox](https://lunarparadox.com) applied systems & graphics laboratory. Engineered by n1khy.*
+Apache License 2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).

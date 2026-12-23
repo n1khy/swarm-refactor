@@ -113,6 +113,17 @@ class LLMClient:
                         )
                     elif len(params) == 1:
                         param = params[0]
+                        if func_name == "calculate_stats":
+                            return (
+                                f"def {func_name}({param}):\n"
+                                f"    \"\"\"Calculates statistical summary with zero-division safety.\"\"\"\n"
+                                f"    if not {param}:\n"
+                                f"        return {{\"mean\": 0.0, \"variance\": 0.0, \"count\": 0}}\n"
+                                f"    n = len({param})\n"
+                                f"    mean = sum({param}) / n\n"
+                                f"    variance = sum((x - mean) ** 2 for x in {param}) / n\n"
+                                f"    return {{\"mean\": mean, \"variance\": variance, \"count\": n}}\n"
+                            )
                         return (
                             f"def {func_name}({param}):\n"
                             f"    \"\"\"Refactored {func_name} with empty collection guard.\"\"\"\n"
